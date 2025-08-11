@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Jenkins Deployment Dashboard</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+</head>
+<body class="p-4">
+    <h2>Deployment Dashboard</h2>
+    <table class="table table-bordered" id="jobsTable">
+        <thead>
+            <tr>
+                <th>Job Name</th>
+                <th>Branch</th>
+                <th>Action</th>
+                <th>Status</th>
+            </tr>
+        </thead>
+        <tbody></tbody>
+    </table>
+
+<script>
+function loadJobs() {
+    $.get('/jobs', function(data) {
+        let rows = '';
+        data.forEach(job => {
+            const jobName = job.name;
+            const selectId = `branch-${jobName}`;
+
+            rows += `
+                <tr>
+                    <td>${jobName}</td>
+                    <td>
+                        <select id="${selectId}" class="form-select form-select-sm">
+                            <option value="">Loading...</option>
+                        </select>
+                    </td>
+                    <td>
+                        <button class="btn btn-primary" onclick="triggerBuild('${jobName}')">Deploy</button>
+                    </td>
+                    <td id="status-${jobName}">
+                        <span style="color: gray; font-weight: bold;">Idle</span>
+                    </td>
+                </tr>
+            `;
+
+            // Fetch branches after row is created
+            fetchBranches(jobName);
+        });
+
+        $('#jobsTable tbody').html(rows);
+    });
+}
+
+function fetchBranches(jobName) {
+    $.get(`/get_branches/${jobName}`, function(branches) {
+        const dropdown = $(`#branch-${jobName}`);
+        dropdown.empty();
+
+        if (branches.length === 0) {
+            dropdown.append(`<option value="">No branches found</option>`);
+        } else {
+            dropdown.append(`<option value="">-- Select Branch --</option>`);
+            branches.forEach(branch => {
+                dropdown.append(`<option value="${branch}">${branch}</option>`);
+            });
+        }
+    }).fail(function() {
+        $(`#branch-${jobName}`).html(`<option value="">Error loading branches</option>`);
+    });
+}
+
+function triggerBuild(jobName) {
+    const rawBranch = $(`#branch-${jobName}`).val();
+    if (!rawBranch) {
+        alert(`Please select a branch for job "${jobName}"`);
+        return;
+    }
+
+    const encodedBranch = encodeURIComponent(rawBranch);
+
+    // Show "Running" status immediately
+    $("#status-" + jobName).html(`<span style="color: orange; font-weight: bold;">Running...</span>`);
+
+    $.post(`/trigger/${jobName}?branch=${encodedBranch}`, function(data) {
+        let buildNumber = data.build_number;
+        checkStatus(jobName, buildNumber);
+    }).fail(function(err) {
+        $("#status-" + jobName).html(`<span class="text-danger">Error: ${err.responseJSON?.error || 'Unknown error'}</span>`);
+    });
+}
+
+function checkStatus(jobName, buildNumber) {
+    $.get(`/status/${jobName}/${buildNumber}`, function(data) {
+        console.log(`Status for ${jobName} build ${buildNumber}:`, data); // Debug log
+        
+        if (data.status === "IN_PROGRESS" || data.status === null) {
+            // Still running, keep polling
+            $("#status-" + jobName).html(`<span style="color: orange; font-weight: bold;">Running...</span>`);
+            
+            setTimeout(function () {
+                checkStatus(jobName, buildNumber);
+            }, 5000);
+        } else {
+            // Build completed, update status
+            let statusText = "";
+            let color = "";
+            
+            switch (data.status) {
+                case "SUCCESS":
+                    statusText = "Success";
+                    color = "green";
+                    break;
+                case "FAILURE":
+                    statusText = "Failure";
+                    color = "red";
+                    break;
+                case "ABORTED":
+                    statusText = "Aborted";
+                    color = "gray";
+                    break;
+                case "UNSTABLE":
+                    statusText = "Unstable";
+                    color = "orange";
+                    break;
+                default:
+                    statusText = data.status || "Unknown";
+                    color = "gray";
+            }
+            
+            $("#status-" + jobName).html(`<span style="color: ${color}; font-weight: bold;">${statusText}</span>`);
+        }
+    }).fail(function(err) {
+        console.error(`Error checking status for ${jobName} build ${buildNumber}:`, err);
+        $("#status-" + jobName).html(`<span class="text-danger">Error checking status</span>`);
+    });
+}
+
+$(document).ready(function () {
+    loadJobs();
+});
+</script>
+</body>
+</html>
